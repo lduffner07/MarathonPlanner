@@ -62,8 +62,52 @@ WORKOUT_BANK = {
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
+def _validate_integer(value, name, minimum):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be a whole number.")
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}.")
+
+
+def _validate_positive_number(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number.")
+    if value <= 0 or not math.isfinite(value):
+        raise ValueError(f"{name} must be finite and greater than zero.")
+
+
+def _validate_choice(value, name, choices):
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string.")
+    if value not in choices:
+        raise ValueError(f"Invalid {name}: {value!r}.")
+
+
+def _validate_week(week_info, *required):
+    if not isinstance(week_info, dict):
+        raise TypeError("Training week must be a dictionary.")
+    for field in required:
+        if field not in week_info:
+            raise ValueError(f"Missing training week field: {field}.")
+
+    if "week" in week_info:
+        _validate_integer(week_info["week"], "Week number", 1)
+    if "label" in week_info:
+        _validate_choice(week_info["label"], "week label", (
+            "Starting Mileage", "Build Week", "Down Week", "Peak Week",
+            "Taper Week 1", "Taper Week 2", "Race Week",
+        ))
+    if "mileage" in week_info:
+        _validate_integer(week_info["mileage"], "Weekly mileage", 0)
+    if week_info.get("long_run") is not None:
+        _validate_integer(week_info["long_run"], "Long run", 0)
+    # Generated weeks can exceed their total with the long run alone.
+    # Enforce that lower bound on overrides, not on existing plans.
+
+
 def calculate_marathon_pace(goal_minutes_total):
     """Return the unrounded pace in minutes per mile for a goal time in minutes."""
+    _validate_positive_number(goal_minutes_total, "Goal time")
     return goal_minutes_total / 26.2
 
 
@@ -86,6 +130,7 @@ def workout_pace(workout, marathon_pace):
 
 
 def workout_details(workout, week_info, daily_miles, marathon_pace):
+    _validate_week(week_info, "week")
     if workout in ("Tempo", "Interval"):
         if daily_miles < 3:
             return f"{daily_miles:g} miles easy; too short for a quality session"
@@ -116,6 +161,10 @@ def workout_details(workout, week_info, daily_miles, marathon_pace):
 
 
 def calculate_weekly_plan(mileage, peak_mileage, weeks):
+    _validate_integer(mileage, "Starting mileage", 1)
+    _validate_integer(peak_mileage, "Peak mileage", mileage)
+    _validate_integer(weeks, "Training weeks", 4)
+
     plan = []
     current = mileage
     highest = mileage
@@ -185,6 +234,21 @@ def calculate_weekly_plan(mileage, peak_mileage, weeks):
 
 
 def allocate_daily_mileage(week_info, days, off_day, long_run_day):
+    _validate_week(week_info, "mileage", "long_run")
+    if isinstance(days, (str, bytes)):
+        raise TypeError("Days must be a collection of weekday names.")
+    days = tuple(days)
+    for day in days:
+        _validate_choice(day, "weekday", DAYS)
+    if len(set(days)) != len(days):
+        raise ValueError("Weekdays must be distinct.")
+    _validate_choice(off_day, "rest day", days)
+    _validate_choice(long_run_day, "long-run day", days)
+    if off_day == long_run_day:
+        raise ValueError("Rest day and long-run day must be different.")
+    if week_info["long_run"] is not None and len(days) < 3:
+        raise ValueError("Include a running day besides the long-run day.")
+
     daily_mileage = {day: 0 for day in days}
     running_days = [day for day in days if day != off_day]
     long_run_miles = week_info["long_run"]
@@ -201,13 +265,23 @@ def allocate_daily_mileage(week_info, days, off_day, long_run_day):
 
 def build_current_plan(mileage, peak_mileage, weeks, weekly_overrides):
     plan = calculate_weekly_plan(mileage, peak_mileage, weeks)
+    if not isinstance(weekly_overrides, dict):
+        raise TypeError("Weekly overrides must be a dictionary.")
     for week_number, target_mileage in weekly_overrides.items():
+        _validate_integer(week_number, "Override week", 1)
+        if week_number > weeks:
+            raise ValueError("Override week is outside the training plan.")
+        minimum = minimum_weekly_mileage(plan[week_number - 1])
+        _validate_integer(target_mileage, "Override mileage", minimum)
+        if target_mileage > peak_mileage:
+            raise ValueError("Override mileage cannot exceed peak mileage.")
         plan[week_number - 1]["mileage"] = target_mileage
     return plan
 
 
 def generate_daily_plan(week_info, off_day, long_run_day, marathon_pace):
     """Return Monday through Sunday workouts for distinct, valid rest and long-run days."""
+    _validate_week(week_info, "week", "label")
     daily_mileage = allocate_daily_mileage(week_info, DAYS, off_day, long_run_day)
     daily_plan = []
     for day in DAYS:
@@ -237,12 +311,18 @@ def generate_daily_plan(week_info, off_day, long_run_day, marathon_pace):
 
 def minimum_weekly_mileage(week_info):
     """Reserve the scheduled long run for both suggestions and manual edits."""
+    _validate_week(week_info, "long_run")
     long_run = week_info["long_run"]
     return long_run if isinstance(long_run, int) else 0
 
 
 def suggest_next_week_mileage(next_week, actual_mileage, effort, peak_mileage):
     """Return a proposed weekly mileage without changing the runner's plan."""
+    _validate_week(next_week, "label", "mileage", "long_run")
+    _validate_integer(actual_mileage, "Completed mileage", 0)
+    _validate_integer(peak_mileage, "Peak mileage", 1)
+    _validate_choice(effort, "effort", ("manageable", "too difficult", "easier than expected"))
+
     current_target = next_week["mileage"]
     minimum_target = minimum_weekly_mileage(next_week)
     if effort == "too difficult":

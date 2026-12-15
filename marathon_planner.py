@@ -112,7 +112,11 @@ def record_training_checkin(plan, weeks, peak_mileage, weekly_overrides, checkin
     )
     choice = input("Apply suggestion, edit target, or keep plan? [A/E/K]: ").strip().upper()
     if choice == "A":
-        weekly_overrides[completed_week + 1] = suggested_target
+        if suggested_target != current_target:
+            if suggested_target < minimum_weekly_mileage(next_week):
+                print("Suggested target is below the scheduled long run. Plan unchanged.")
+                return
+            weekly_overrides[completed_week + 1] = suggested_target
         print("Next week's target updated for this session.")
     elif choice == "E":
         minimum_target = minimum_weekly_mileage(next_week)

@@ -171,3 +171,147 @@ class MileageSuggestionTests(unittest.TestCase):
             with self.subTest(week=week["week"]):
                 target = planner.suggest_next_week_mileage(week, 0, "too difficult", 50)
                 self.assertEqual(target, expected)
+
+
+class NumericValidationTests(unittest.TestCase):
+    def test_weekly_inputs_require_integers(self):
+        for index, field in enumerate(("mileage", "peak_mileage", "weeks")):
+            for value in (True, False, 50.0, "50", None):
+                with self.subTest(field=field, value=value):
+                    args = [30, 50, 16]
+                    args[index] = value
+                    with self.assertRaises(TypeError):
+                        planner.calculate_weekly_plan(*args)
+
+    def test_starting_mileage_must_be_positive(self):
+        for mileage in (0, -1):
+            with self.subTest(mileage=mileage), self.assertRaises(ValueError):
+                planner.calculate_weekly_plan(mileage, 50, 16)
+
+    def test_peak_below_start_is_rejected(self):
+        with self.assertRaises(ValueError):
+            planner.calculate_weekly_plan(30, 29, 16)
+
+    def test_duration_below_four_weeks_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "at least 4"):
+            planner.calculate_weekly_plan(30, 50, 3)
+
+    def test_minimum_mileage_equal_peak_and_four_weeks_are_valid(self):
+        plan = planner.calculate_weekly_plan(1, 1, 4)
+        self.assertEqual(len(plan), 4)
+        self.assertEqual(plan[0]["mileage"], 1)
+
+    def test_goal_time_rejects_booleans_and_non_numbers(self):
+        for value in (True, False, "210", None):
+            with self.subTest(value=value), self.assertRaises(TypeError):
+                planner.calculate_marathon_pace(value)
+
+    def test_goal_time_must_be_positive_and_finite(self):
+        for value in (0, -1, float("inf"), float("-inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                planner.calculate_marathon_pace(value)
+
+    def test_fractional_goal_minutes_are_valid(self):
+        self.assertAlmostEqual(planner.calculate_marathon_pace(196.5), 7.5)
+
+
+class WeekValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.week = {"week": 2, "label": "Build Week", "mileage": 32, "long_run": 10}
+
+    def test_invalid_day_selections(self):
+        for rest, long_day, error in (
+            ("Funday", "Sunday", ValueError), ("Monday", "Sun", ValueError),
+            ("Tuesday", "Tuesday", ValueError), (None, "Sunday", TypeError),
+        ):
+            with self.subTest(rest=rest, long_day=long_day), self.assertRaises(error):
+                planner.generate_daily_plan(self.week, rest, long_day, 8)
+
+    def test_invalid_calendars(self):
+        for days in (["Monday", "Sunday"], ["Monday", "Monday", "Sunday"],
+                     ["Monday", "Funday", "Sunday"], ["Monday", "Tuesday", "Friday"]):
+            with self.subTest(days=days), self.assertRaises(ValueError):
+                planner.allocate_daily_mileage(self.week, days, "Monday", "Sunday")
+
+    def test_two_days_suffice_without_long_run(self):
+        week = {"mileage": 1, "long_run": None}
+        daily = planner.allocate_daily_mileage(week, ["Monday", "Tuesday"], "Monday", "Tuesday")
+        self.assertEqual(daily, {"Monday": 0, "Tuesday": 1})
+
+    def test_missing_week_fields(self):
+        for field in self.week:
+            week = self.week.copy()
+            del week[field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                planner.generate_daily_plan(week, "Monday", "Sunday", 8)
+
+    def test_invalid_week_values(self):
+        for field, value, error in (
+            ("week", 0, ValueError), ("week", True, TypeError),
+            ("label", "Unknown", ValueError), ("label", 1, TypeError),
+            ("mileage", -1, ValueError), ("mileage", 2.5, TypeError),
+            ("long_run", -1, ValueError), ("long_run", False, TypeError),
+        ):
+            week = {**self.week, field: value}
+            with self.subTest(field=field, value=value), self.assertRaises(error):
+                planner.generate_daily_plan(week, "Monday", "Sunday", 8)
+
+    def test_direct_week_helpers_validate_inputs(self):
+        with self.assertRaises(TypeError):
+            planner.minimum_weekly_mileage([])
+        with self.assertRaises(ValueError):
+            planner.workout_details("Easy", {}, 4, 8)
+
+    def test_generated_week_with_long_run_above_total_remains_usable(self):
+        week = planner.calculate_weekly_plan(10, 50, 16)[10]
+        self.assertEqual((week["mileage"], week["long_run"]), (14, 15))
+        days = planner.generate_daily_plan(week, "Monday", "Sunday", 8)
+        self.assertEqual(sum(day["mileage"] for day in days), 14)
+
+
+class OverrideValidationTests(unittest.TestCase):
+    def test_invalid_week_numbers(self):
+        for number in (-1, 0, 17):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                planner.build_current_plan(30, 50, 16, {number: 30})
+
+    def test_invalid_override_types(self):
+        for overrides in ([], {True: 30}, {"2": 30}, {1: False}, {1: 25.5}):
+            with self.subTest(overrides=overrides), self.assertRaises(TypeError):
+                planner.build_current_plan(30, 50, 16, overrides)
+
+    def test_invalid_targets(self):
+        for overrides in ({1: 8}, {1: 51}, {16: -1}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                planner.build_current_plan(30, 50, 16, overrides)
+
+    def test_inclusive_limits(self):
+        plan = planner.build_current_plan(30, 50, 16, {1: 9, 2: 50, 16: 0})
+        self.assertEqual([plan[i]["mileage"] for i in (0, 1, 15)], [9, 50, 0])
+
+
+class CheckinValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.week = {"label": "Build Week", "mileage": 32, "long_run": 10}
+
+    def test_invalid_checkin_numbers(self):
+        for actual, peak, error in ((-1, 50, ValueError), (20, 0, ValueError),
+                                    (True, 50, TypeError), (20, False, TypeError),
+                                    (20.5, 50, TypeError)):
+            with self.subTest(actual=actual, peak=peak), self.assertRaises(error):
+                planner.suggest_next_week_mileage(self.week, actual, "manageable", peak)
+
+    def test_invalid_effort(self):
+        for effort, error in (("easy", ValueError), ("", ValueError), (1, TypeError)):
+            with self.subTest(effort=effort), self.assertRaises(error):
+                planner.suggest_next_week_mileage(self.week, 30, effort, 50)
+
+    def test_incomplete_upcoming_week(self):
+        with self.assertRaises(ValueError):
+            planner.suggest_next_week_mileage({"mileage": 32}, 30, "manageable", 50)
+
+    def test_zero_and_above_peak_completed_mileage(self):
+        for actual in (0, 51):
+            with self.subTest(actual=actual):
+                self.assertEqual(planner.suggest_next_week_mileage(
+                    self.week, actual, "manageable", 50), 32)
