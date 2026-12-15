@@ -62,6 +62,11 @@ WORKOUT_BANK = {
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
+def calculate_marathon_pace(goal_minutes_total):
+    """Return the unrounded pace in minutes per mile for a goal time in minutes."""
+    return goal_minutes_total / 26.2
+
+
 def format_pace(pace):
     minutes = math.floor(pace)
     seconds = round((pace - minutes) * 60)
@@ -199,3 +204,54 @@ def build_current_plan(mileage, peak_mileage, weeks, weekly_overrides):
     for week_number, target_mileage in weekly_overrides.items():
         plan[week_number - 1]["mileage"] = target_mileage
     return plan
+
+
+def generate_daily_plan(week_info, off_day, long_run_day, marathon_pace):
+    """Return Monday through Sunday workouts for distinct, valid rest and long-run days."""
+    daily_mileage = allocate_daily_mileage(week_info, DAYS, off_day, long_run_day)
+    daily_plan = []
+    for day in DAYS:
+        miles = daily_mileage[day]
+        if day == off_day:
+            workout = "Rest"
+        elif day == long_run_day and week_info["long_run"] is not None:
+            workout = "Long Run"
+        elif day == "Tuesday" and week_info["label"] != "Race Week" and miles >= 3:
+            workout = "Tempo"
+        elif day == "Thursday" and week_info["label"] != "Race Week" and miles >= 3:
+            workout = "Interval"
+        else:
+            workout = "Easy"
+
+        details = None
+        if workout != "Rest":
+            details = workout_details(workout, week_info, miles, marathon_pace)
+        daily_plan.append({
+            "day": day,
+            "mileage": miles,
+            "workout": workout,
+            "details": details,
+        })
+    return daily_plan
+
+
+def minimum_weekly_mileage(week_info):
+    """Reserve the scheduled long run for both suggestions and manual edits."""
+    long_run = week_info["long_run"]
+    return long_run if isinstance(long_run, int) else 0
+
+
+def suggest_next_week_mileage(next_week, actual_mileage, effort, peak_mileage):
+    """Return a proposed weekly mileage without changing the runner's plan."""
+    current_target = next_week["mileage"]
+    minimum_target = minimum_weekly_mileage(next_week)
+    if effort == "too difficult":
+        suggested_target = max(
+            minimum_target,
+            min(current_target, math.floor(current_target * .90), math.ceil(actual_mileage * 1.1))
+        )
+    elif effort == "easier than expected" and next_week["label"] == "Build Week":
+        suggested_target = min(peak_mileage, current_target + max(1, math.ceil(current_target * .05)))
+    else:
+        suggested_target = current_target
+    return suggested_target

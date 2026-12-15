@@ -1,5 +1,3 @@
-import math
-
 # Re-export the original training names so existing imports keep working.
 from training_engine import (
     DAYS,
@@ -7,8 +5,12 @@ from training_engine import (
     WORKOUT_BANK,
     allocate_daily_mileage,
     build_current_plan,
+    calculate_marathon_pace,
     calculate_weekly_plan,
     format_pace,
+    generate_daily_plan,
+    minimum_weekly_mileage,
+    suggest_next_week_mileage,
     workout_details,
     workout_pace,
 )
@@ -66,24 +68,15 @@ def show_daily_plan(plan, weeks, marathon_pace):
     else:
         print("Suggested Long Run: No long run this week!")
 
-    daily_mileage = allocate_daily_mileage(week_info, DAYS, off_day, long_run_day)
+    daily_plan = generate_daily_plan(week_info, off_day, long_run_day, marathon_pace)
     labels = {"Easy": "Easy Run", "Tempo": "Tempo Run", "Interval": "Interval Run", "Long Run": "Long Run"}
-    for day in DAYS:
-        if day == off_day:
+    for entry in daily_plan:
+        day = entry["day"]
+        workout = entry["workout"]
+        if workout == "Rest":
             print(f"{day}: Rest Day (0 miles)")
-            continue
-        if day == long_run_day and long_run_scheduled:
-            workout = "Long Run"
-        elif day == "Tuesday" and week_info["label"] != "Race Week" and daily_mileage[day] >= 3:
-            workout = "Tempo"
-        elif day == "Thursday" and week_info["label"] != "Race Week" and daily_mileage[day] >= 3:
-            workout = "Interval"
         else:
-            workout = "Easy"
-        print(
-            f"{day}: {labels[workout]} - "
-            f"{workout_details(workout, week_info, daily_mileage[day], marathon_pace)}"
-        )
+            print(f"{day}: {labels[workout]} - {entry['details']}")
 
 
 def record_training_checkin(plan, weeks, peak_mileage, weekly_overrides, checkins):
@@ -109,17 +102,9 @@ def record_training_checkin(plan, weeks, peak_mileage, weekly_overrides, checkin
 
     next_week = plan[completed_week]
     current_target = next_week["mileage"]
-    next_long_run = next_week["long_run"]
-    minimum_target = next_long_run if isinstance(next_long_run, int) else 0
-    if effort == "too difficult":
-        suggested_target = max(
-            minimum_target,
-            min(current_target, math.floor(current_target * .90), math.ceil(actual_mileage * 1.1))
-        )
-    elif effort == "easier than expected" and next_week["label"] == "Build Week":
-        suggested_target = min(peak_mileage, current_target + max(1, math.ceil(current_target * .05)))
-    else:
-        suggested_target = current_target
+    suggested_target = suggest_next_week_mileage(
+        next_week, actual_mileage, effort, peak_mileage
+    )
 
     print(
         f"Week {completed_week + 1} is currently planned for {current_target} miles. "
@@ -130,6 +115,7 @@ def record_training_checkin(plan, weeks, peak_mileage, weekly_overrides, checkin
         weekly_overrides[completed_week + 1] = suggested_target
         print("Next week's target updated for this session.")
     elif choice == "E":
+        minimum_target = minimum_weekly_mileage(next_week)
         edited_target = read_integer("Enter the new weekly target: ", minimum_target, peak_mileage)
         weekly_overrides[completed_week + 1] = edited_target
         print("Next week's target updated for this session.")
@@ -167,7 +153,7 @@ def main():
         goal_minutes = read_integer("Minutes: ", 0, 59)
         goal_minutes_total = goal_hours * 60 + goal_minutes
 
-    marathon_pace = goal_minutes_total / 26.2
+    marathon_pace = calculate_marathon_pace(goal_minutes_total)
     weekly_overrides = {}
     checkins = []
     print(f"\nRunner: {name}")
