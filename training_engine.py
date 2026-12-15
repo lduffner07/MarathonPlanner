@@ -1,0 +1,201 @@
+"""Reusable marathon training calculations and workout prescriptions."""
+
+import math
+
+
+PACE_OFFSETS = {
+    "Marathon": 0,
+    "Recovery": (1.85, 2.15),
+    "Easy": (1.5, 1.75),
+    "Long Run": (1, 1.3),
+    "Tempo": (-.35, -.3),
+    "Interval": (-1.05, -.95)
+}
+
+WORKOUT_BANK = {
+    "Easy": [
+        "{miles} miles easy at a conversational effort",
+        "{miles} miles easy, finishing with 4 x 20-second strides",
+        "{miles} relaxed easy miles"
+    ],
+    "Tempo": {
+        "short": [
+            "2 x 4 minutes at tempo pace with 2-minute easy jogs",
+            "8 minutes continuous at tempo pace",
+            "4 x 2 minutes at tempo pace with 1-minute easy jogs"
+        ],
+        "medium": [
+            "3 x 5 minutes at tempo pace with 2-minute easy jogs",
+            "2 x 8 minutes at tempo pace with 3-minute easy jogs",
+            "15 minutes continuous at tempo pace"
+        ],
+        "long": [
+            "3 x 8 minutes at tempo pace with 2-minute easy jogs",
+            "20 minutes continuous at tempo pace",
+            "2 x 12 minutes at tempo pace with 3-minute easy jogs"
+        ]
+    },
+    "Interval": {
+        "short": [
+            "4 x 200m at interval pace with 200m easy jogs",
+            "6 x 1 minute at interval pace with 90-second easy jogs",
+            "6 x 200m at interval pace with 200m easy jogs"
+        ],
+        "medium": [
+            "6 x 400m at interval pace with 200m easy jogs",
+            "4 x 600m at interval pace with 300m easy jogs",
+            "8 x 400m at interval pace with 200m easy jogs"
+        ],
+        "long": [
+            "5 x 800m at interval pace with 400m easy jogs",
+            "4 x 1km at interval pace with 2-minute easy jogs",
+            "6 x 800m at interval pace with 400m easy jogs"
+        ]
+    },
+    "Long Run": [
+        "{miles} miles at long-run pace",
+        "{miles} miles at an even, conversational effort",
+        "{miles} relaxed miles; keep the effort easy throughout"
+    ]
+}
+
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def format_pace(pace):
+    minutes = math.floor(pace)
+    seconds = round((pace - minutes) * 60)
+    if seconds == 60:
+        minutes += 1
+        seconds = 0
+    return f"{minutes}:{seconds:02d}"
+
+
+def workout_pace(workout, marathon_pace):
+    offset = PACE_OFFSETS[workout]
+    if isinstance(offset, tuple):
+        fast_pace = marathon_pace + offset[0]
+        slow_pace = marathon_pace + offset[1]
+        return f"{format_pace(fast_pace)} - {format_pace(slow_pace)} / mile"
+    return f"{format_pace(marathon_pace + offset)} / mile"
+
+
+def workout_details(workout, week_info, daily_miles, marathon_pace):
+    if workout in ("Tempo", "Interval"):
+        if daily_miles < 3:
+            return f"{daily_miles:g} miles easy; too short for a quality session"
+        warmup_cooldown_miles = 1 if daily_miles >= 5 else .5
+        workout_miles = min(3, daily_miles - 2 * warmup_cooldown_miles)
+        if workout_miles <= 1:
+            level = "short"
+        elif workout_miles <= 2:
+            level = "medium"
+        else:
+            level = "long"
+        options = WORKOUT_BANK[workout][level]
+        prescription = options[(week_info["week"] - 1) % len(options)]
+        easy_miles = daily_miles - workout_miles - 2 * warmup_cooldown_miles
+        warmup_miles = warmup_cooldown_miles + easy_miles / 2
+        cooldown_miles = warmup_cooldown_miles + easy_miles / 2
+        details = (
+            f"{warmup_miles:g}-mile easy warm-up, "
+            f"{workout_miles:g} miles of {workout.lower()} work ({prescription}), "
+            f"{cooldown_miles:g}-mile easy cool-down"
+        )
+        return f"{details}; {daily_miles:g} miles total ({workout_pace(workout, marathon_pace)})"
+
+    options = WORKOUT_BANK[workout]
+    details = options[(week_info["week"] - 1) % len(options)]
+    details = details.format(miles=daily_miles)
+    return f"{details} ({workout_pace(workout, marathon_pace)})"
+
+
+def calculate_weekly_plan(mileage, peak_mileage, weeks):
+    plan = []
+    current = mileage
+    highest = mileage
+    max_long_run = 22
+    starting_long_run = min(round(current * .30), max_long_run)
+    peak_long_run = max(starting_long_run, min(round(peak_mileage * .40), max_long_run))
+    long_run = starting_long_run
+    peak_week = weeks - 3
+
+    for week in range(1, weeks + 1):
+        if week == weeks - 3:
+            current = peak_mileage
+            label = "Peak Week"
+        elif week == weeks - 2:
+            current = math.floor(peak_mileage * .85)
+            label = "Taper Week 1"
+            long_run = round(peak_long_run * .50)
+        elif week == weeks - 1:
+            current = math.floor(peak_mileage * .75)
+            label = "Taper Week 2"
+            long_run = round(current * .18)
+        elif week == weeks:
+            current = math.floor(peak_mileage * .5)
+            label = "Race Week"
+            long_run = None
+        elif week == 1:
+            current = mileage
+            label = "Starting Mileage"
+        else:
+            label = "Build Week"
+            remaining_weeks = peak_week - week
+            remaining_miles = peak_mileage - current
+            needed_increase = remaining_miles / remaining_weeks
+            ten_percent_increase = current * .1
+            if week % 4 == 0 and week < peak_week - 1:
+                label = "Down Week"
+                current = math.floor(highest * .9)
+            else:
+                previous = current
+                guided_increase = needed_increase * 1.5
+                increase = min(ten_percent_increase, guided_increase)
+                current = math.floor(current + increase)
+                if week < peak_week and current >= peak_mileage:
+                    current = math.floor((previous + peak_mileage) / 2)
+            highest = max(highest, current)
+
+        if week <= peak_week:
+            if week == peak_week:
+                long_run = peak_long_run
+            elif week == 1:
+                long_run = starting_long_run
+            elif label == "Down Week":
+                long_run = max(starting_long_run, long_run - 1)
+            elif peak_week > 1:
+                weeks_to_peak = peak_week - week + 1
+                miles_to_peak = peak_long_run - long_run
+                increase = min(2, max(1, round(miles_to_peak / weeks_to_peak)))
+                long_run += min(increase, miles_to_peak)
+
+        plan.append({
+            "week": week,
+            "label": label,
+            "mileage": current,
+            "long_run": long_run
+        })
+    return plan
+
+
+def allocate_daily_mileage(week_info, days, off_day, long_run_day):
+    daily_mileage = {day: 0 for day in days}
+    running_days = [day for day in days if day != off_day]
+    long_run_miles = week_info["long_run"]
+    if isinstance(long_run_miles, int):
+        daily_mileage[long_run_day] = long_run_miles
+        running_days.remove(long_run_day)
+
+    miles_left = week_info["mileage"] - sum(daily_mileage.values())
+    base_mileage, extra_miles = divmod(miles_left, len(running_days))
+    for index, day in enumerate(running_days):
+        daily_mileage[day] = base_mileage + (index < extra_miles)
+    return daily_mileage
+
+
+def build_current_plan(mileage, peak_mileage, weeks, weekly_overrides):
+    plan = calculate_weekly_plan(mileage, peak_mileage, weeks)
+    for week_number, target_mileage in weekly_overrides.items():
+        plan[week_number - 1]["mileage"] = target_mileage
+    return plan
