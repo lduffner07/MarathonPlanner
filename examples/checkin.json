@@ -1,0 +1,10 @@
+{
+  "week": 1,
+  "actual_mileage": 30,
+  "actual_long_run": 8,
+  "effort": "manageable",
+  "fatigue": "normal",
+  "health": "healthy",
+  "sessions": [{"day": "2027-01-10", "miles": 8}],
+  "notes": "Shortened the Sunday run."
+}

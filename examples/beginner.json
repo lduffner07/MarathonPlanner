@@ -1,0 +1,20 @@
+{
+  "experience": "beginner",
+  "starting_mileage": 20,
+  "desired_peak_mileage": 40,
+  "current_long_run": 6,
+  "desired_peak_long_run": 16,
+  "weeks": 18,
+  "running_days": [
+    "Tuesday",
+    "Thursday",
+    "Saturday",
+    "Sunday"
+  ],
+  "long_run_day": "Sunday",
+  "race_day": "Sunday",
+  "goal_minutes_total": 240,
+  "automatic_speed_workouts": true,
+  "start_date": "2027-01-04",
+  "taper_weeks": 3
+}
