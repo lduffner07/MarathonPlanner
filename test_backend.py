@@ -1,4 +1,4 @@
-"""Each HTTP test owns a fresh app, including its in-memory repository."""
+"""Each HTTP test owns a fresh app, including its isolated SQLite database."""
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -10,8 +10,7 @@ from backend.schemas import EXAMPLES
 
 class ApiTests(TestCase):
     def setUp(self):
-        self.client = TestClient(create_app(), raise_server_exceptions=False)
-        self.addCleanup(self.client.close)
+        self.client = self.enterContext(TestClient(create_app("sqlite://"), raise_server_exceptions=False))
         self.base = "/api/v1/plans"
 
     def post(self, url, data=None, status=201):
@@ -149,7 +148,7 @@ class ApiTests(TestCase):
 
     def test_delete_and_isolation(self):
         self.create()
-        with TestClient(create_app()) as other:
+        with TestClient(create_app("sqlite://")) as other:
             self.assertEqual(other.get(self.base).json(), [])
         self.assertEqual(self.client.delete(self.url).status_code, 204)
         self.assertEqual(self.client.get(self.url).status_code, 404)

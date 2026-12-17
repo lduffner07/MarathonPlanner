@@ -1,4 +1,6 @@
-fastapi>=0.115,<1
+fastapi>=0.121,<1
 pydantic>=2.10,<3
 uvicorn>=0.32,<1
 httpx>=0.27,<0.29
+SQLAlchemy>=2.0,<3
+alembic>=1.16,<2

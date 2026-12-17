@@ -2,7 +2,9 @@
 
 A Python learning project that turns a runner's training history, goals and availability into a dated marathon schedule. A local FastAPI service exposes the redesigned engine. The original command-line planner still runs independently.
 
-**Local development only.** One process stores all runners' data in memory. Restarting, reloading or stopping the server loses plans, reports and revisions. There is no login or per-user isolation. Use fictional data, keep the server on loopback, and use one worker. Planning limits are configurable assumptions. Validation checks the schedule's consistency and cannot establish medical readiness or guarantee injury prevention.
+**Local development only.** SQLite stores plans, reports, proposals and revisions in `marathon.sqlite3` across restarts. There is no login or per-user isolation. Use fictional data, keep the server on loopback, and use one worker. Planning limits are configurable assumptions. Validation checks the schedule's consistency and cannot establish medical readiness or guarantee injury prevention.
+
+See the [database guide](docs/database.md) for the schema diagram, migrations, restart walkthrough and SQLite inspection commands. Try the [example SQL queries](examples/queries.sql) after creating a plan.
 
 ## Set up
 
@@ -12,6 +14,7 @@ From the repository root, with Python 3.13 (the tested version) and a POSIX shel
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m alembic upgrade head
 python -m unittest discover -v
 ```
 
@@ -24,7 +27,7 @@ source .venv/bin/activate
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Stop with Ctrl+C. Adding `--reload` is convenient when editing, but resets storage on every reload. No global package installations are needed.
+Stop with Ctrl+C. Use `--reload` while editing. Run `python -m alembic upgrade head` before first startup and after pulling new migrations. No global package installations are needed.
 
 ## Try Swagger
 
@@ -35,7 +38,7 @@ Stop with Ctrl+C. Adding `--reload` is convenient when editing, but resets stora
 5. In **POST /api/v1/plans/{plan_id}/checkins**, paste [this report](examples/checkin.json). The server reads planned values from the active schedule. Use actual distances, excluding race miles.
 6. Call **POST /api/v1/plans/{plan_id}/adjustments** with no body. Inspect `original`, `proposed`, `changes` and `reasons`. Check `requires_review` and any warnings before deciding.
 7. Copy the `adjustment_id` into the accept or reject endpoint. A proposal becomes stale if another report arrives or another revision is accepted. Rejection keeps the check-in. A new proposal can be made from the recorded reports.
-8. Inspect revisions, then use DELETE only when you want to remove the entire in-memory record.
+8. Inspect revisions, then use DELETE only when you want to remove the entire plan and its saved history.
 
 The three request bodies are [beginner](examples/beginner.json), [intermediate](examples/intermediate.json) and [advanced](examples/advanced.json). The [complete intermediate response](examples/complete-plan.json) has every day and workout. Its example UUID is not registered on your server.
 
@@ -75,7 +78,7 @@ The base path is `/api/v1` except for `/health`. Here `{id}` is the plan UUID an
 | GET | /health | Server health |
 | GET | /training-options | Profiles, weekdays, workout types and planning defaults |
 | POST | /plans | Create and return a plan |
-| GET | /plans | Summaries in this process |
+| GET | /plans | Saved plan summaries |
 | GET | /plans/{id} | Active plan and check-in log |
 | GET | /plans/{id}/weeks/{week_number} | One-based training week |
 | POST | /plans/{id}/checkins | Record actual training |
@@ -104,7 +107,7 @@ JSON response codes include 200 for reads and decisions, 201 for creation and 20
 | backend/main.py, backend/routes.py | App construction, local CORS, HTTP routes and errors |
 | backend/schemas.py | Pydantic JSON inputs and outputs |
 | backend/services.py | Convert inputs, coordinate the engine and revision decisions |
-| backend/repository.py | Temporary records, locks and IDs |
+| backend/repository.py | SQLAlchemy persistence and revision checks |
 
 Python example, without running a web server
 
@@ -140,4 +143,4 @@ print(proposal.changes[0])
 - Check `target_training_miles`, scheduled `training_miles`, `unallocated_miles` and `conflicts`. A partially allocated week reports the deficit. A conflict that prevents even a consistent partial schedule returns 422. Race week contains one 26.2-mile event and no ordinary training on or after race day.
 - Reports must be submitted in increasing week order. Gaps are allowed but cannot be backfilled in this version. Zero means explicitly missed. Use zero for a missed long run and null in race week. Submitted dated sessions may be partial. Completed weeks retain their original scheduled workouts alongside the separate actual log.
 - Illness, injury or zero weekly training pauses progression. While `requires_review` is true the previous schedule is retained for comparison only. A later healthy nonzero report with `resume_after_review: true` allows a new proposal. An allocation failure during adjustment can also trigger review. The engine does not diagnose or prescribe treatment.
-- For now the API serves one local session. SQL can replace the repository with persisted plans, revisions and check-ins and transactional version checks. A React client can fetch JSON and render each week, warnings and proposal diffs. Local browser origins allowed are localhost ports 5173 and 3000, plus 127.0.0.1 port 5173. CORS does not provide access control.
+- A React client can fetch JSON and render each week, warnings and proposal diffs. Local browser origins allowed are localhost ports 5173 and 3000, plus 127.0.0.1 port 5173. CORS does not provide access control.

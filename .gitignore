@@ -4,3 +4,14 @@ __pycache__/
 .pytest_cache/
 .env
 .DS_Store
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.key
+*.log
+.coverage
+htmlcov/
+*.egg-info/

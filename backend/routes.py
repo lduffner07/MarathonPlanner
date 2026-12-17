@@ -1,8 +1,10 @@
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Iterator
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Request, Response
+
+from sqlalchemy.exc import IntegrityError
 
 from long_run_planner import DEFAULT_LIMITS as LONG
 from mileage_planner import DEFAULT_LIMITS as WEEKLY
@@ -12,14 +14,21 @@ from validation import DAYS
 from workout_scheduler import WorkoutSettings, WorkoutType
 
 from . import schemas as api, services
-from .repository import MemoryRepository, NotFound
+from .repository import SQLRepository, Conflict, NotFound
 
 
-def repository(request: Request) -> MemoryRepository:
-    return request.app.state.repository
+def repository(request: Request) -> Iterator[SQLRepository]:
+    """Commit before sending a successful response. Roll back on any error."""
+    writing = request.method in ("POST", "DELETE")
+    try:
+        with request.app.state.sessions.begin() as session:
+            session.connection(execution_options={"plan_write": writing})
+            yield SQLRepository(session, writing=writing)
+    except IntegrityError as exc:
+        raise Conflict("Database constraint conflict. Refresh the plan and try again.") from exc
 
 
-Repo = Annotated[MemoryRepository, Depends(repository)]
+Repo = Annotated[SQLRepository, Depends(repository, scope="function")]
 router = APIRouter(prefix="/api/v1", responses={code: {"model": api.Problem}
                                               for code in (404, 409, 422, 500)})
 
@@ -42,20 +51,15 @@ def create_plan(repo: Repo, data: Annotated[api.PlanRequest, Body(openapi_exampl
 
 @router.get("/plans")
 def list_plans(repo: Repo) -> list[api.Summary]:
-    """List plans in this server process."""
-    results = []
-    for record in repo.list():
-        with record.lock:
-            results.append(services.summary(record, record.active))
-    return results
+    """List saved training plans."""
+    return services.list_plans(repo)
 
 
 @router.get("/plans/{plan_id}")
 def get_plan(plan_id: UUID, repo: Repo) -> api.PlanResponse:
     """Return the active revision and all recorded check-ins."""
     record = repo.get(plan_id)
-    with record.lock:
-        return services.response(record, record.active)
+    return services.response(record, record.active)
 
 
 @router.get("/plans/{plan_id}/weeks/{week_number}")
@@ -68,55 +72,52 @@ def get_week(plan_id: UUID, week_number: int, repo: Repo) -> api.WeekResponse:
 
 
 @router.post("/plans/{plan_id}/checkins", status_code=201)
-def record_checkin(plan_id: UUID, data: api.CheckInRequest, repo: Repo) -> api.CheckInResponse:
+def record_checkin(plan_id: UUID, data: Annotated[api.CheckInRequest, Body(openapi_examples={
+    "build": {"summary": "Ordinary build week", "value": {
+        "week": 1, "actual_mileage": 30, "actual_long_run": 8, "effort": "manageable",
+        "fatigue": "normal", "health": "healthy"}},
+})], repo: Repo) -> api.CheckInResponse:
     """Log actual miles in chronological order. Planned values come from the active revision."""
     record = repo.get(plan_id)
-    with record.lock:
-        return services.checkin_response(services.record_checkin(record, data))
+    return services.checkin_response(services.record_checkin(repo, record, data))
 
 
 @router.get("/plans/{plan_id}/checkins")
 def list_checkins(plan_id: UUID, repo: Repo) -> list[api.CheckInResponse]:
     """Missing weeks are omitted. Zero mileage is an explicit report."""
     record = repo.get(plan_id)
-    with record.lock:
-        return [services.checkin_response(c) for c in record.checkins]
+    return [services.checkin_response(c) for c in record.checkins]
 
 
 @router.post("/plans/{plan_id}/adjustments", status_code=201)
 def propose_adjustment(plan_id: UUID, repo: Repo) -> api.ProposalResponse:
     """Compare the proposed schedule with the active one without replacing it."""
     record = repo.get(plan_id)
-    with record.lock:
-        return services.propose(record)
+    return services.propose(repo, record)
 
 
 @router.post("/plans/{plan_id}/adjustments/{adjustment_id}/accept")
 def accept(plan_id: UUID, adjustment_id: UUID, repo: Repo) -> api.PlanResponse:
     """Activate a current proposal and save the revision."""
     record = repo.get(plan_id)
-    with record.lock:
-        return services.decide(record, adjustment_id, True)
+    return services.response(record, repo.decide(record, adjustment_id, True))
 
 
 @router.post("/plans/{plan_id}/adjustments/{adjustment_id}/reject")
 def reject(plan_id: UUID, adjustment_id: UUID, repo: Repo) -> api.PlanResponse:
     """Close the proposal without changing the schedule or deleting check-ins."""
     record = repo.get(plan_id)
-    with record.lock:
-        return services.decide(record, adjustment_id, False)
+    return services.response(record, repo.decide(record, adjustment_id, False))
 
 
 @router.get("/plans/{plan_id}/revisions")
 def revisions(plan_id: UUID, repo: Repo) -> list[api.RevisionSummary]:
     """List the initial plan and accepted revisions in order."""
-    record = repo.get(plan_id)
-    with record.lock:
-        return [services.revision_summary(item) for item in record.revisions]
+    return services.revisions(repo, plan_id)
 
 
 @router.delete("/plans/{plan_id}", status_code=204)
 def delete_plan(plan_id: UUID, repo: Repo) -> Response:
-    """Remove this plan, its history and proposals from memory."""
+    """Remove this plan, its history and proposals from the database."""
     repo.delete(plan_id)
     return Response(status_code=204)

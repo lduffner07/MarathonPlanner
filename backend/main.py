@@ -1,20 +1,37 @@
 """Run with python -m uvicorn backend.main:app --reload."""
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
+from sqlalchemy.orm import sessionmaker
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from long_run_planner import InfeasibleSchedule
-from .repository import Conflict, MemoryRepository, NotFound
+from .repository import Conflict, NotFound
+from .database import make_engine
+from .models import Base
 from .routes import router
 from .schemas import Problem
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Marathon Planner", version="1.0", description=(
-        "Local, temporary runner plans. Distances in miles. No authentication. "
+def create_app(database_url: str | None = None) -> FastAPI:
+    engine = make_engine(database_url)
+    if engine.dialect.name == "sqlite" and engine.url.database in (None, "", ":memory:"):
+        # An isolated, disposable database for unit tests only.
+        Base.metadata.create_all(engine)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(lifespan=lifespan, title="Marathon Planner", version="1.0", description=(
+        "Persistent local runner plans. Distances in miles. No authentication. "
         "Planning constraints do not establish medical readiness."))
-    app.state.repository = MemoryRepository()
+    app.state.sessions = sessionmaker(engine, expire_on_commit=False)
     app.add_middleware(CORSMiddleware, allow_origins=[
         "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
         allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
