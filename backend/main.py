@@ -34,7 +34,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.state.sessions = sessionmaker(engine, expire_on_commit=False)
     app.add_middleware(CORSMiddleware, allow_origins=[
         "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
-        allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
+        allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type"])
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):

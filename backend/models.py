@@ -14,6 +14,10 @@ class Base(DeclarativeBase):
 class PlanRow(Base):
     __tablename__ = "training_plans"
     id: Mapped[UUID] = mapped_column(primary_key=True)
+    display_name: Mapped[str | None]
+    race_name: Mapped[str | None]
+    race_location: Mapped[str | None]
+    motivation: Mapped[str | None]
     start_date: Mapped[date]
     taper_weeks: Mapped[int]
     marathon_pace: Mapped[float]
@@ -169,4 +173,43 @@ class ProposalRow(Base):
         CheckConstraint("report_count > 0"),
         CheckConstraint("(status IN ('pending','rejected') AND accepted_revision IS NULL) OR "
                         "(status = 'accepted' AND accepted_revision IS NOT NULL AND accepted_revision = base_revision + 1)"),
+    )
+
+
+class ActivityRow(Base):
+    """Editable log. A linked workout always belongs to the same plan and revision."""
+    __tablename__ = "activities"
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    plan_id: Mapped[UUID] = mapped_column(ForeignKey("training_plans.id", ondelete="CASCADE"))
+    day: Mapped[date]
+    miles: Mapped[float]
+    duration_seconds: Mapped[int | None]
+    kind: Mapped[str]
+    scheduled_day: Mapped[date | None]
+    scheduled_revision: Mapped[int | None]
+    effort: Mapped[str | None]
+    feeling: Mapped[str | None]
+    notes: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(["plan_id", "scheduled_revision", "scheduled_day"],
+                             ["daily_workouts.plan_id", "daily_workouts.revision", "daily_workouts.day"],
+                             ondelete="CASCADE"),
+        CheckConstraint("(scheduled_day IS NULL) = (scheduled_revision IS NULL)"),
+        CheckConstraint("miles > 0 AND (duration_seconds IS NULL OR duration_seconds > 0)"),
+        Index("ix_activity_date", "plan_id", "day"),
+        Index("ix_activity_schedule", "plan_id", "scheduled_day"),
+    )
+
+
+class SkipRow(Base):
+    __tablename__ = "skipped_workouts"
+    plan_id: Mapped[UUID] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    revision: Mapped[int]
+    __table_args__ = (
+        ForeignKeyConstraint(["plan_id", "revision", "day"],
+                             ["daily_workouts.plan_id", "daily_workouts.revision", "daily_workouts.day"],
+                             ondelete="CASCADE"),
     )

@@ -8,20 +8,20 @@ from training_adjustments import propose_adjustment, validate_checkin
 from training_plan import TrainingPlan, generate_training_plan
 from training_profiles import RunnerProfile
 
-from . import schemas as api
+from . import activities, schemas as api
 from .repository import Conflict, SQLRepository, Record, Recorded, goals
 
 
 def create(repo: SQLRepository, request: api.PlanRequest) -> Record:
-    profile = RunnerProfile(**request.model_dump(exclude={"start_date", "taper_weeks", "prior_sessions"}))
+    profile = RunnerProfile(**request.model_dump(include=set(api.Profile.model_fields)))
     sessions = tuple(CompletedSession(s.day, s.miles) for s in request.prior_sessions)
     plan = generate_training_plan(profile, start_date=request.start_date,
                                   taper_weeks=request.taper_weeks, prior_sessions=sessions)
-    return repo.create(plan)
+    return repo.create(plan, **request.model_dump(include=set(api.Personalization.model_fields)))
 
 
 def summary(record: Record, plan: TrainingPlan) -> api.Summary:
-    return api.Summary(plan_id=record.id, revision=plan.revision, start_date=plan.start_date,
+    return api.Summary(**record.metadata, plan_id=record.id, revision=plan.revision, start_date=plan.start_date,
                        experience=plan.profile.experience, duration_weeks=plan.profile.weeks,
                        requires_review=plan.requires_review or review_required(tuple(r.report for r in record.checkins)))
 
@@ -38,14 +38,14 @@ def response(record: Record, plan: TrainingPlan) -> api.PlanResponse:
         checkins=[checkin_response(c) for c in record.checkins])
 
 
-def record_checkin(repo: SQLRepository, record: Record, data: api.CheckInRequest) -> Recorded:
+def record_checkin(repo: SQLRepository, record: Record, data: api.CheckInSubmission) -> Recorded:
     if data.week > len(record.active.weeks):
         raise ValueError("Check-in week outside the training plan.")
     if record.checkins and data.week <= record.checkins[-1].report.week:
         raise Conflict("Duplicate or out-of-order check-in. Submit a later week.")
     week = record.active.weeks[data.week - 1]
-    report = CheckIn(**data.model_dump(exclude={"sessions"}),
-                     sessions=tuple(CompletedSession(s.day, s.miles) for s in data.sessions),
+    report = CheckIn(**data.model_dump(exclude={"sessions", "activity_ids"}),
+                     sessions=tuple(CompletedSession(s.day, s.miles) for s in activities.snapshot(repo, record, data)),
                      planned_mileage=float(week.training_miles),
                      planned_long_run=float(week.long_run_miles) if week.long_run_miles is not None else None)
     validate_checkin(record.active, tuple(c.report for c in record.checkins), report)
@@ -67,7 +67,7 @@ def propose(repo: SQLRepository, record: Record) -> api.ProposalResponse:
 
 
 def list_plans(repo: SQLRepository) -> list[api.Summary]:
-    return [api.Summary(plan_id=row.id, revision=rev.revision, start_date=row.start_date,
+    return [api.Summary(**api.Personalization.model_validate(row).model_dump(), plan_id=row.id, revision=rev.revision, start_date=row.start_date,
                         experience=profile.experience, duration_weeks=profile.weeks,
                         requires_review=rev.requires_review or review_required(
                             tuple(c.report for c in repo.checkins(row.id))))

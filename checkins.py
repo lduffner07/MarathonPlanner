@@ -64,8 +64,8 @@ class CheckIn:
         object.__setattr__(self, "sessions", tuple(self.sessions))
         if any(not isinstance(s, CompletedSession) for s in self.sessions):
             raise ValueError("Invalid completed session.")
-        if len(set(self.sessions)) != len(self.sessions):
-            raise ValueError("Duplicate session.")
+        # Distinct activities can have identical dates and distances. The API
+        # checks duplicate manual entries before creating this immutable snapshot.
         if sum(Decimal(str(s.miles)) for s in self.sessions) > Decimal(str(self.actual_mileage)):
             raise ValueError("Dated training exceeds completed training mileage.")
 

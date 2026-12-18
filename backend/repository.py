@@ -39,6 +39,7 @@ class Record:
     active: TrainingPlan
     id: UUID = field(default_factory=uuid4)
     checkins: tuple[Recorded, ...] = ()
+    metadata: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -74,10 +75,14 @@ def _revision(key: UUID, plan: TrainingPlan, changes: tuple[WeekChange, ...] = (
     )
 
 
+def workout(d: WorkoutRow) -> Workout:
+    return Workout(d.day, WorkoutType(d.kind), d.training_miles, d.race_miles, d.warmup,
+                   d.quality, d.cooldown, d.pace, d.details, d.recent_completed_max,
+                   d.recent_forecast_max)
+
+
 def _week(row: WeekRow) -> WorkoutWeek:
-    days = tuple(Workout(d.day, WorkoutType(d.kind), d.training_miles, d.race_miles, d.warmup,
-                         d.quality, d.cooldown, d.pace, d.details, d.recent_completed_max,
-                         d.recent_forecast_max) for d in row.days)
+    days = tuple(workout(d) for d in row.days)
     return WorkoutWeek(row.week, WeekType(row.week_type), row.target_training_miles, days, tuple(row.warnings))
 
 
@@ -91,9 +96,9 @@ class SQLRepository:
         self.session = session
         self.writing = writing
 
-    def create(self, plan: TrainingPlan) -> Record:
-        record = Record(plan)
-        self.session.add(PlanRow(id=record.id, start_date=plan.start_date, taper_weeks=plan.taper_weeks,
+    def create(self, plan: TrainingPlan, **metadata) -> Record:
+        record = Record(plan, metadata=metadata)
+        self.session.add(PlanRow(id=record.id, **metadata, start_date=plan.start_date, taper_weeks=plan.taper_weeks,
                                 marathon_pace=plan.marathon_pace, paces=plan.paces,
                                 profile=ProfileRow(**vars(plan.profile)),
                                 revisions=[_revision(record.id, plan)]))
@@ -134,7 +139,8 @@ class SQLRepository:
             tuple(Notice(**warning) for warning in rev.warnings),
             tuple(entry.report for entry in recorded[:rev.report_count]), _sessions(prior),
             rev.revision, rev.requires_review)
-        return Record(plan, key, recorded)
+        return Record(plan, key, recorded, {k: getattr(row, k) for k in (
+            "display_name", "race_name", "race_location", "motivation")})
 
     def list(self):
         """Get only the latest metadata for each plan, without loading workouts."""

@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
 from checkins import Effort, Fatigue, Health
 from training_calendar import WeekType
@@ -55,7 +55,14 @@ EXAMPLES = {
 }
 
 
-class PlanRequest(Profile):
+class Personalization(Model):
+    display_name: str | None = Field(None, max_length=80)
+    race_name: str | None = Field(None, max_length=120)
+    race_location: str | None = Field(None, max_length=120)
+    motivation: str | None = Field(None, max_length=500)
+
+
+class PlanRequest(Profile, Personalization):
     start_date: date = Field(description="Monday of the first training week.")
     taper_weeks: StrictInt = Field(ge=2, le=3, description="Includes race week.")
     prior_sessions: list[Session] = Field(default_factory=list, max_length=500)
@@ -73,6 +80,10 @@ class CheckInRequest(Model):
     resume_after_review: StrictBool = False
     sessions: list[Session] = Field(default_factory=list, max_length=100)
     notes: str = Field("", max_length=4000)
+
+
+class CheckInSubmission(CheckInRequest):
+    activity_ids: list[UUID] | None = Field(None, description="Reviewed training runs in activity-week order.")
 
 
 class CheckInResponse(CheckInRequest):
@@ -125,7 +136,7 @@ class GoalResponse(Model):
     achievable: bool | None
 
 
-class Summary(Model):
+class Summary(Personalization):
     plan_id: UUID
     revision: int
     start_date: date
@@ -180,3 +191,48 @@ class Problem(Model):
     code: str
     message: str
     fields: list[str] = Field(default_factory=list)
+
+
+class ActivityInput(Model):
+    day: date
+    miles: Miles = Field(gt=0, le=10000)
+    duration_seconds: StrictInt | None = Field(None, gt=0, le=2147483647)
+    kind: Literal["Easy", "Long Run", "Tempo", "Interval", "Recovery", "Race", "Other"]
+    scheduled_day: date | None = None
+    effort: Literal["Easy", "Moderate", "Hard", "Very Hard"] | None = None
+    feeling: Literal["Great", "Good", "Okay", "Poor"] | None = None
+    notes: str = Field("", max_length=4000)
+
+
+    @field_validator("day", "scheduled_day", mode="before")
+    @classmethod
+    def calendar_dates(cls, value):
+        if value is not None and not isinstance(value, date):
+            if not isinstance(value, str) or len(value) != 10 or value[4] != "-" or value[7] != "-":
+                raise ValueError("Use a calendar date in YYYY-MM-DD format.")
+        return value
+
+
+class ActivityResponse(ActivityInput):
+    id: UUID
+    plan_id: UUID
+    week: int
+    average_pace_seconds: float | None
+    scheduled_revision: int | None
+    scheduled: WorkoutResponse | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ActivityWeek(Model):
+    week: int
+    finalized: bool
+    locked: bool
+    training_miles: float | None
+    race_miles: float | None
+    longest: float | None
+    count: int | None
+    average_pace_seconds: float | None
+    activities: list[ActivityResponse]
+    skipped: list[date]
+    sessions: list[Session]

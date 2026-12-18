@@ -1,4 +1,6 @@
 from dataclasses import asdict
+from datetime import date
+from sqlalchemy import select
 from typing import Annotated, Iterator
 from uuid import UUID
 
@@ -13,13 +15,15 @@ from training_profiles import EXPERIENCE_LEVELS
 from validation import DAYS
 from workout_scheduler import WorkoutSettings, WorkoutType
 
-from . import schemas as api, services
+from . import activities, schemas as api, services
+from .models import ProposalRow
+from .repository import snapshot_codec
 from .repository import SQLRepository, Conflict, NotFound
 
 
 def repository(request: Request) -> Iterator[SQLRepository]:
     """Commit before sending a successful response. Roll back on any error."""
-    writing = request.method in ("POST", "DELETE")
+    writing = request.method in ("POST", "PUT", "DELETE")
     try:
         with request.app.state.sessions.begin() as session:
             session.connection(execution_options={"plan_write": writing})
@@ -72,7 +76,7 @@ def get_week(plan_id: UUID, week_number: int, repo: Repo) -> api.WeekResponse:
 
 
 @router.post("/plans/{plan_id}/checkins", status_code=201)
-def record_checkin(plan_id: UUID, data: Annotated[api.CheckInRequest, Body(openapi_examples={
+def record_checkin(plan_id: UUID, data: Annotated[api.CheckInSubmission, Body(openapi_examples={
     "build": {"summary": "Ordinary build week", "value": {
         "week": 1, "actual_mileage": 30, "actual_long_run": 8, "effort": "manageable",
         "fatigue": "normal", "health": "healthy"}},
@@ -121,3 +125,70 @@ def delete_plan(plan_id: UUID, repo: Repo) -> Response:
     """Remove this plan, its history and proposals from the database."""
     repo.delete(plan_id)
     return Response(status_code=204)
+
+
+@router.get("/plans/{plan_id}/activities")
+def list_activities(plan_id: UUID, repo: Repo, week: int | None = None,
+                    start: date | None = None, end: date | None = None) -> list[api.ActivityResponse]:
+    """Filter actual dates inclusively and optionally intersect with a training week."""
+    record = repo.get(plan_id)
+    return [activities.view(repo, record, row) for row in activities.entries(repo, record, week, start, end)]
+
+
+@router.post("/plans/{plan_id}/activities", status_code=201)
+def log_activity(plan_id: UUID, data: api.ActivityInput, repo: Repo) -> api.ActivityResponse:
+    return activities.save(repo, repo.get(plan_id), data)
+
+
+@router.get("/plans/{plan_id}/activities/{activity_id}")
+def get_activity(plan_id: UUID, activity_id: UUID, repo: Repo) -> api.ActivityResponse:
+    record = repo.get(plan_id)
+    return activities.view(repo, record, activities.find(repo, record, activity_id))
+
+
+@router.put("/plans/{plan_id}/activities/{activity_id}")
+def update_activity(plan_id: UUID, activity_id: UUID, data: api.ActivityInput, repo: Repo) -> api.ActivityResponse:
+    return activities.save(repo, repo.get(plan_id), data, activity_id)
+
+
+@router.delete("/plans/{plan_id}/activities/{activity_id}", status_code=204)
+def delete_activity(plan_id: UUID, activity_id: UUID, repo: Repo) -> Response:
+    record = repo.get(plan_id)
+    row = activities.find(repo, record, activity_id)
+    activities.editable(record, row.day)
+    repo.session.delete(row)
+    return Response(status_code=204)
+
+
+@router.put("/plans/{plan_id}/skips/{day}", status_code=204)
+def skip_workout(plan_id: UUID, day: date, repo: Repo) -> Response:
+    activities.skip(repo, repo.get(plan_id), day)
+    return Response(status_code=204)
+
+
+@router.delete("/plans/{plan_id}/skips/{day}", status_code=204)
+def undo_skip(plan_id: UUID, day: date, repo: Repo) -> Response:
+    activities.skip(repo, repo.get(plan_id), day, remove=True)
+    return Response(status_code=204)
+
+
+@router.get("/plans/{plan_id}/activity-weeks")
+def activity_weeks(plan_id: UUID, repo: Repo) -> list[api.ActivityWeek]:
+    return list(activities.summaries(repo, repo.get(plan_id)))
+
+
+@router.get("/plans/{plan_id}/adjustments/pending")
+def pending(plan_id: UUID, repo: Repo) -> list[api.ProposalResponse]:
+    """Only proposals still applicable to this revision and check-in history."""
+    record = repo.get(plan_id)
+    rows = repo.session.scalars(select(ProposalRow).where(
+        ProposalRow.plan_id == plan_id, ProposalRow.status == "pending",
+        ProposalRow.base_revision == record.active.revision,
+        ProposalRow.report_count == len(record.checkins)).order_by(ProposalRow.id))
+    results = []
+    for row in rows:
+        saved = snapshot_codec.validate_python(row.snapshot)
+        results.append(api.ProposalResponse(
+            adjustment_id=row.id, status="pending", original=services.response(record, record.active),
+            proposed=services.response(record, saved.proposed), reasons=saved.reasons, changes=saved.changes))
+    return results

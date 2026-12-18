@@ -51,6 +51,28 @@ class DatabaseTests(TestCase):
         self.assertEqual(response.status_code, 201, response.text[:300])
         return self.path + "/adjustments/" + response.json()["adjustment_id"], response.json()
 
+    def test_personalization_is_optional_and_survives_revision(self):
+        labels = dict(display_name="Ari", race_name="Spring 2027",
+                      race_location="Boston", motivation="My first finish")
+        with self.client() as client:
+            original = self.create(client)
+            self.assertIsNone(original["display_name"])
+            payload = dict(EXAMPLES["intermediate"]["value"], **labels)
+            self.assertEqual(client.post("/api/v1/plans", json=dict(
+                payload, display_name="x" * 81)).status_code, 422)
+            plan = client.post("/api/v1/plans", json=payload).json()
+            self.path = "/api/v1/plans/" + plan["plan_id"]
+            self.checkin(client)
+            url, _ = self.propose(client)
+            self.assertEqual(client.post(url + "/accept").status_code, 200)
+        with self.client() as client:
+            saved = client.get(self.path).json()
+            listed = next(row for row in client.get("/api/v1/plans").json()
+                          if row["plan_id"] == saved["plan_id"])
+            for key, value in labels.items():
+                self.assertEqual(saved[key], value)
+                self.assertEqual(listed[key], value)
+
     def test_learning_queries_after_acceptance(self):
         with self.client() as client:
             self.create(client)

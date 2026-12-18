@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid slice">
+<defs>
+<pattern id="grain" width="180" height="180" patternUnits="userSpaceOnUse"><filter id="noise"><feTurbulence type="fractalNoise" baseFrequency=".68" numOctaves="3" stitchTiles="stitch"/></filter><path filter="url(#noise)" opacity=".32" d="M0 0H180V180H0Z"/></pattern>
+<g id="tree"><path d="M0 0l-6 31 3-2-8 21 5-3-10 24 13-3v14h6V68l14 4-11-25 6 4-9-22 4 3Z"/></g>
+<g id="grove"><use href="#tree"/><use href="#tree" x="18" y="14"/><use href="#tree" x="31" y="-6"/><use href="#tree" x="53" y="23"/><use href="#tree" x="71" y="9"/></g>
+</defs>
+<path fill="#ebdfc5" d="M0 0H600V520H0Z"/><circle cx="370" cy="160" r="107" fill="#e79875"/>
+<path fill="#a7ad93" d="M0 145l85-14 85 43 87-31 89 54 104-28 87-50 63-19v410H0Z"/>
+<path fill="#728572" d="M0 112l56 24 48 36 99 19 112 47 104-37 57-3 124-62v386H0Z"/>
+<path fill="#446252" d="M0 173q77-5 198 60l100 18 140-18 162-62v349H0Z"/>
+<g fill="#263d32"><use href="#grove" transform="translate(10 130) scale(1.6)"/><use href="#grove" transform="translate(124 188) scale(1.1)"/><use href="#grove" transform="translate(207 224) scale(.64)"/><use href="#grove" transform="translate(448 190) scale(.8)"/><use href="#grove" transform="translate(521 118) scale(1.4)"/>
+<path d="M0 209l139 24 143 31 160-16 158-28v300H0Z"/></g>
+<path fill="#be7656" d="M366 267Q118 299 345 345T-300 520H720Q750 414 416 342T366 267Z"/>
+<g fill="none" stroke="#f5dbbb" stroke-width="3"><path d="M365 267Q153 299 364 345T0 520"/><path d="M371 267Q187 299 382 345T310 520"/><path d="M377 267Q235 299 402 345T561 520"/></g>
+<g fill="#152821" transform="translate(380 257) rotate(8)"><circle r="9"/><path d="M-5 3l10 1 1 9q12 1 8 14L6 51l4 11-25 2 4-21-4-23 10-8Z"/><path d="M-5-6q-19-7-22 8t-13 7q19 9 23-4l13-7"/></g>
+<g fill="none" stroke="#152821" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="6" d="M375 275l-21 14 8 11m24-23 9 17 16-10"/><path stroke-width="10" d="M365 316l-7 33-26-15m45-19 15 22-17 39"/><path stroke-width="6" d="M330 340l2-12m41 48 12 3"/></g><path fill="#ed996e" d="M367 271l7-3q5 14 11 2l5 3-3 16-6 11-19-3 3-14Z"/>
+<path fill="url(#grain)" d="M0 0H600V520H0Z"/></svg>
